@@ -22,9 +22,18 @@ namespace LmpClient.Systems.VesselCoupleSys
         {
             if (vessel == null) return;
 
+            SendVesselCouple(vessel.id, partFlightId, coupledVesselId, coupledPartFlightId, trigger);
+        }
+
+        /// <summary>
+        /// Overload that doesn't need the vessel reference. Used by the arbiter fallback where
+        /// the weak vessel object may already be gone from the game by the time it fires
+        /// </summary>
+        public void SendVesselCouple(Guid vesselId, uint partFlightId, Guid coupledVesselId, uint coupledPartFlightId, CoupleTrigger trigger)
+        {
             var msgData = NetworkMain.CliMsgFactory.CreateNewMessageData<VesselCoupleMsgData>();
             msgData.GameTime = TimeSyncSystem.UniversalTime;
-            msgData.VesselId = vessel.id;
+            msgData.VesselId = vesselId;
             msgData.PartFlightId = partFlightId;
             msgData.CoupledVesselId = coupledVesselId;
             msgData.CoupledPartFlightId = coupledPartFlightId;

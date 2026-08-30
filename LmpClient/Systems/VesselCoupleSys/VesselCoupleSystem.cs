@@ -17,6 +17,12 @@ namespace LmpClient.Systems.VesselCoupleSys
         private VesselCoupleEvents VesselCoupleEvents { get; } = new VesselCoupleEvents();
         public bool IgnoreEvents { get; set; }
 
+        /// <summary>
+        /// Couples we have seen on the network (either sent by us or received from the elected
+        /// publisher). Used by the arbiter fallback to detect that the publisher went silent
+        /// </summary>
+        private ConcurrentDictionary<Guid, byte> ObservedCouples { get; } = new ConcurrentDictionary<Guid, byte>();
+
         #endregion
 
         #region Base overrides        
@@ -44,6 +50,7 @@ namespace LmpClient.Systems.VesselCoupleSys
             PartEvent.onPartCoupling.Remove(VesselCoupleEvents.CoupleStart);
             PartEvent.onPartCoupled.Remove(VesselCoupleEvents.CoupleComplete);
             VesselCouples.Clear();
+            ObservedCouples.Clear();
         }
 
         #endregion
@@ -73,6 +80,22 @@ namespace LmpClient.Systems.VesselCoupleSys
         public void RemoveVessel(Guid vesselId)
         {
             VesselCouples.TryRemove(vesselId, out _);
+        }
+
+        /// <summary>
+        /// Marks that a couple removing the given vessel was seen on the network
+        /// </summary>
+        public void MarkCoupleObserved(Guid removedVesselId)
+        {
+            ObservedCouples.TryAdd(removedVesselId, 0);
+        }
+
+        /// <summary>
+        /// True when a couple removing the given vessel was already seen on the network
+        /// </summary>
+        public bool CoupleObserved(Guid removedVesselId)
+        {
+            return ObservedCouples.ContainsKey(removedVesselId);
         }
 
         #endregion

@@ -25,6 +25,11 @@ namespace LmpCommon.ModFile.Structure
 
     public class ModControlStructure
     {
+        /// <summary>
+        /// TCP port of the server web endpoint that serves the mod store (/modpack routes).
+        /// 0 means the server does not distribute mods. Injected by the server during the handshake
+        /// </summary>
+        public int ModpackPort { get; set; }
         public List<string> RequiredExpansions { get; set; } = new List<string>();
         public bool AllowNonListedPlugins { get; set; } = true;
         public List<DllFile> MandatoryPlugins { get; set; } = new List<DllFile>();

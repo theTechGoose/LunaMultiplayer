@@ -84,6 +84,15 @@ namespace LmpClient.Systems.VesselCoupleSys
             {
                 if (protoPart.partRef && coupledProtoPart.partRef)
                 {
+                    //Idempotency guard: if both parts already belong to the same vessel this client
+                    //performed the couple locally (both players were in physics range of the docking).
+                    //Running DockToVessel again on already docked ports makes them explode (issue #380)
+                    if (protoPart.partRef.vessel == coupledProtoPart.partRef.vessel)
+                    {
+                        LunaLog.Log($"[LMP]: Couple {coupledVesselId} -> {vesselId} already applied locally. Skipping");
+                        return true;
+                    }
+
                     VesselCoupleSystem.Singleton.IgnoreEvents = true;
 
                     //Remember! The weak vessel must couple with the DOMINANT vessel and not the other way around!

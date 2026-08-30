@@ -17,7 +17,10 @@ namespace LmpClient.Systems.VesselCoupleSys
         {
             if (!(msg.Data is VesselCoupleMsgData msgData)) return;
 
-            //We don't call VesselCommon.DoVesselChecks(msgData.VesselId) because we may receive a 
+            //The elected publisher sent this couple, so the arbiter fallback doesn't need to fire
+            System.MarkCoupleObserved(msgData.CoupledVesselId);
+
+            //We don't call VesselCommon.DoVesselChecks(msgData.VesselId) because we may receive a
             //proto update on our own vessel (when someone docks against us and we don't detect it for example
             //Therefore, we must manually call VesselWillBeKilled and implement only 1 of the checks
             if (VesselRemoveSystem.Singleton.VesselWillBeKilled(msgData.VesselId))

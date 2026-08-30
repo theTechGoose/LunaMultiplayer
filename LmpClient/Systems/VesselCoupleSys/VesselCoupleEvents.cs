@@ -1,8 +1,10 @@
 ﻿using LmpClient.Base;
+using LmpClient.PhysicsDomain;
 using LmpClient.Systems.Lock;
 using LmpClient.Systems.SettingsSys;
 using LmpClient.Systems.VesselRemoveSys;
 using LmpClient.Systems.Warp;
+using LmpClient.Utilities;
 using LmpClient.VesselUtilities;
 using System;
 using LmpCommon.Enums;
@@ -37,7 +39,33 @@ namespace LmpClient.Systems.VesselCoupleSys
                 partTo.FindModuleImplementing<ModuleGrappleNode>() != null ? CoupleTrigger.GrappleNode :
                 partTo.FindModuleImplementing<KerbalEVA>() != null ? CoupleTrigger.Kerbal : CoupleTrigger.Other;
 
-            System.MessageSender.SendVesselCouple(partFrom.vessel, partTo.flightID, removedVesselId, partFrom.flightID, trigger);
+            var finalVesselId = partFrom.vessel.id;
+            PhysicsDomainArbiter.LogDomainSnapshot(finalVesselId, removedVesselId);
+
+            //When two players are involved in a docking, KSP fires the couple on BOTH clients and
+            //both used to publish it, racing each other (exploding ports, issue #380). The physics
+            //domain arbiter elects exactly one publisher from the replicated lock state. The other
+            //client stays silent but keeps a delayed fallback in case the publisher goes silent
+            if (PhysicsDomainArbiter.IAmCouplePublisher(finalVesselId, removedVesselId))
+            {
+                System.MessageSender.SendVesselCouple(partFrom.vessel, partTo.flightID, removedVesselId, partFrom.flightID, trigger);
+                VesselRemoveSystem.Singleton.MessageSender.SendVesselRemove(removedVesselId, false, $"Coupled/Docked ({trigger})");
+            }
+            else
+            {
+                var partToFlightId = partTo.flightID;
+                var partFromFlightId = partFrom.flightID;
+
+                LunaLog.Log($"[LMP]: Couple publish suppressed. Elected publisher: {PhysicsDomainArbiter.ElectCouplePublisher(finalVesselId, removedVesselId)}");
+                CoroutineUtil.StartDelayedRoutine($"CouplePublishFallback-{removedVesselId}", () =>
+                {
+                    if (VesselCoupleSystem.Singleton.CoupleObserved(removedVesselId)) return;
+
+                    LunaLog.LogWarning($"[LMP]: Elected couple publisher went silent. Publishing couple {removedVesselId} -> {finalVesselId} as fallback");
+                    VesselCoupleSystem.Singleton.MessageSender.SendVesselCouple(finalVesselId, partToFlightId, removedVesselId, partFromFlightId, trigger);
+                    VesselRemoveSystem.Singleton.MessageSender.SendVesselRemove(removedVesselId, false, $"Coupled/Docked fallback ({trigger})");
+                }, 5f);
+            }
 
             var ownFinalVessel = LockSystem.LockQuery.UpdateLockBelongsToPlayer(partFrom.vessel.id, SettingsSystem.CurrentSettings.PlayerName);
             if (ownFinalVessel)
@@ -54,7 +82,6 @@ namespace LmpClient.Systems.VesselCoupleSys
                 JumpIfVesselOwnerIsInFuture(partFrom.vessel.id);
             }
 
-            VesselRemoveSystem.Singleton.MessageSender.SendVesselRemove(removedVesselId, false, $"Coupled/Docked ({trigger})");
             VesselRemoveSystem.Singleton.DelayedKillVessel(removedVesselId, false, "Killing coupled vessel during a detected coupling", 500);
             LockSystem.Singleton.ReleaseAllVesselLocks(null, removedVesselId);
         }

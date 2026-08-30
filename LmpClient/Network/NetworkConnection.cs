@@ -18,6 +18,12 @@ namespace LmpClient.Network
         public static volatile bool ResetRequested;
 
         /// <summary>
+        /// Endpoint of the server we last connected to successfully.
+        /// Kept after a disconnect so the mod sync can still reach the server web endpoints
+        /// </summary>
+        public static IPEndPoint LastConnectedEndpoint { get; private set; }
+
+        /// <summary>
         /// Disconnects the network system. You should kill threads ONLY from main thread
         /// </summary>
         /// <param name="reason">Reason</param>
@@ -124,6 +130,7 @@ namespace LmpClient.Network
                         if (client.ConnectionStatus == NetConnectionStatus.Connected)
                         {
                             LunaLog.Log($"[LMP]: Connected to {endpoint.Address}:{endpoint.Port}");
+                            LastConnectedEndpoint = endpoint;
                             MainSystem.NetworkState = ClientState.Connected;
                             break;
                         }

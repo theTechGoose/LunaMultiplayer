@@ -555,6 +555,8 @@
     <Compile Include="Systems\Lock\LockSystem.cs" />
     <Compile Include="MainSystem.cs" />
     <Compile Include="Systems\Mod\ModSystem.cs" />
+    <Compile Include="Systems\Mod\ModpackSyncSystem.cs" />
+    <Compile Include="PhysicsDomain\PhysicsDomainArbiter.cs" />
     <Compile Include="Network\NetworkReceiver.cs" />
     <Compile Include="Network\NetworkConnection.cs" />
     <Compile Include="Network\NetworkSender.cs" />

@@ -46,12 +46,21 @@ namespace uhttpsharp.Headers
         public static async Task<IHttpPost> Create(StreamReader reader, int postContentLength)
         {
             char[] rawEncoded = new char[postContentLength];
-            
-            int readBytes = await reader.ReadAsync(rawEncoded, 0, rawEncoded.Length).ConfigureAwait(false);
 
-            byte[] raw = Encoding.UTF8.GetBytes(rawEncoded, 0, readBytes);
-            
-            return new HttpPost(raw, readBytes);
+            //A single ReadAsync can return fewer chars than requested (it very often does on a
+            //network stream once the body spans more than one packet), which used to silently
+            //truncate the body. Loop until we've read the whole declared content length or hit EOF
+            int totalRead = 0;
+            while (totalRead < postContentLength)
+            {
+                int read = await reader.ReadAsync(rawEncoded, totalRead, postContentLength - totalRead).ConfigureAwait(false);
+                if (read == 0) break;
+                totalRead += read;
+            }
+
+            byte[] raw = Encoding.UTF8.GetBytes(rawEncoded, 0, totalRead);
+
+            return new HttpPost(raw, raw.Length);
         }
 
         private readonly int _readBytes;

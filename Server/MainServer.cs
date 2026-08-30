@@ -204,6 +204,9 @@ namespace Server
                 ModFileSystem.LoadModFile();
             }
 
+            LunaLog.Debug("Loading mod store...");
+            ModStoreSystem.LoadModStore();
+
             if (OperatingSystem.IsWindows())
             {
                 Console.Title += $" ({GeneralSettings.SettingsStore.ServerName})";

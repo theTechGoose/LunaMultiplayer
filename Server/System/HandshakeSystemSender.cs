@@ -23,7 +23,17 @@ namespace Server.System
 
                 if (GeneralSettings.SettingsStore.ModControl)
                 {
-                    msgData.ModFileData = FileHandler.ReadFileText(ServerContext.ModFilePath);
+                    //Serialize the in-memory structure (instead of the raw file) so the modpack
+                    //port can be injected at runtime for the client side mod sync
+                    if (ModFileSystem.ModControl != null)
+                    {
+                        ModFileSystem.ModControl.ModpackPort = WebsiteSettings.SettingsStore.EnableWebsite ? WebsiteSettings.SettingsStore.Port : 0;
+                        msgData.ModFileData = LmpCommon.Xml.LunaXmlSerializer.SerializeToXml(ModFileSystem.ModControl);
+                    }
+                    else
+                    {
+                        msgData.ModFileData = FileHandler.ReadFileText(ServerContext.ModFilePath);
+                    }
                 }
             }
 

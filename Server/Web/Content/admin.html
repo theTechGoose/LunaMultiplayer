@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LMP Server Admin</title>
+<style>
+  :root { --bg:#10141a; --panel:#1a2029; --border:#2b3442; --text:#d7dee8; --dim:#8b98a9; --accent:#4da3ff; --ok:#4dd08a; --bad:#ff6b6b; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:14px/1.5 'Segoe UI', system-ui, sans-serif; }
+  .wrap { max-width:900px; margin:0 auto; padding:24px 16px 64px; }
+  h1 { font-size:20px; margin:0 0 4px; }
+  h2 { font-size:15px; margin:24px 0 8px; color:var(--accent); }
+  .sub { color:var(--dim); margin-bottom:20px; }
+  .panel { background:var(--panel); border:1px solid var(--border); border-radius:8px; padding:16px; margin-bottom:16px; }
+  table { width:100%; border-collapse:collapse; }
+  th, td { text-align:left; padding:6px 8px; border-bottom:1px solid var(--border); font-size:13px; }
+  th { color:var(--dim); font-weight:600; }
+  td.sha { font-family:Consolas, monospace; font-size:11px; color:var(--dim); }
+  button { background:var(--accent); border:0; color:#fff; padding:7px 14px; border-radius:6px; cursor:pointer; font-size:13px; }
+  button:hover { filter:brightness(1.15); }
+  button.danger { background:transparent; color:var(--bad); border:1px solid var(--bad); padding:3px 10px; }
+  button.secondary { background:transparent; color:var(--accent); border:1px solid var(--accent); }
+  input[type=password] { background:var(--bg); border:1px solid var(--border); color:var(--text); padding:7px 10px; border-radius:6px; }
+  .drop { border:2px dashed var(--border); border-radius:8px; padding:28px; text-align:center; color:var(--dim); cursor:pointer; transition:border-color .15s; }
+  .drop.over { border-color:var(--accent); color:var(--accent); }
+  .row { display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
+  #status { margin-top:10px; min-height:20px; font-size:13px; }
+  .ok { color:var(--ok); } .bad { color:var(--bad); }
+  progress { width:100%; height:8px; }
+  .hint { font-size:12px; color:var(--dim); margin-top:8px; }
+  .badge { display:inline-block; background:#243044; color:var(--accent); border-radius:10px; padding:0 8px; font-size:11px; margin-left:6px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Luna Multiplayer &mdash; Server Admin</h1>
+  <div class="sub" id="serverName">Loading&hellip;</div>
+
+  <div class="panel" id="authPanel" style="display:none">
+    <div class="row">
+      <label for="pw">Admin password</label>
+      <input type="password" id="pw" placeholder="AdminPassword from GeneralSettings.xml">
+      <button onclick="savePw()">Unlock</button>
+    </div>
+  </div>
+
+  <h2>Upload mods</h2>
+  <div class="panel">
+    <div class="drop" id="drop">
+      Drop mod files here, or click to pick a <b>mod folder</b> from your GameData
+      <input type="file" id="folderInput" webkitdirectory multiple style="display:none">
+    </div>
+    <div class="hint">
+      Pick the mod's folder as it sits inside GameData (e.g. <code>MechJeb2</code>). Relative paths are preserved,
+      so clients receive the files at the same locations. Squad, SquadExpansion, LunaMultiplayer and 000_Harmony are protected and can't be uploaded.
+    </div>
+    <div id="uploadProgress" style="display:none; margin-top:12px">
+      <progress id="bar" max="100" value="0"></progress>
+      <div id="uploadLabel" class="hint"></div>
+    </div>
+    <div id="status"></div>
+  </div>
+
+  <h2>Mod store <span class="badge" id="fileCount"></span></h2>
+  <div class="panel">
+    <div class="row" style="margin-bottom:10px">
+      <button class="secondary" onclick="refresh()">Refresh</button>
+      <button onclick="regenerate()">Apply to mod control</button>
+      <span class="hint">Applying rewrites LMPModControl.xml: every stored .dll becomes mandatory with a pinned hash. Connected players are not affected until they reconnect.</span>
+    </div>
+    <table>
+      <thead><tr><th>Path (GameData relative)</th><th>Size</th><th>SHA-256</th><th></th></tr></thead>
+      <tbody id="fileRows"><tr><td colspan="4" style="color:var(--dim)">Empty</td></tr></tbody>
+    </table>
+  </div>
+</div>
+
+<script>
+'use strict';
+var pw = sessionStorage.getItem('lmpAdminPw') || '';
+
+function headers() { return pw ? { 'X-LMP-Admin': pw } : {}; }
+
+function setStatus(msg, cls) {
+  var el = document.getElementById('status');
+  el.textContent = msg;
+  el.className = cls || '';
+}
+
+function savePw() {
+  pw = document.getElementById('pw').value;
+  sessionStorage.setItem('lmpAdminPw', pw);
+  refresh();
+}
+
+function fmtSize(n) {
+  if (n > 1048576) return (n / 1048576).toFixed(1) + ' MB';
+  if (n > 1024) return (n / 1024).toFixed(1) + ' KB';
+  return n + ' B';
+}
+
+function refresh() {
+  fetch('/admin/api/list', { headers: headers() })
+    .then(function (r) {
+      if (r.status === 403) { document.getElementById('authPanel').style.display = 'block'; throw new Error('auth'); }
+      return r.json();
+    })
+    .then(function (data) {
+      document.getElementById('authPanel').style.display = data.passwordRequired && !pw ? 'block' : 'none';
+      document.getElementById('serverName').textContent = data.serverName + ' — mod distribution ' + (data.modpackPort ? 'on port ' + data.modpackPort : 'DISABLED (enable the website in WebsiteSettings.xml)');
+      document.getElementById('fileCount').textContent = data.files.length + ' file(s)';
+      var rows = document.getElementById('fileRows');
+      rows.innerHTML = '';
+      if (!data.files.length) {
+        rows.innerHTML = '<tr><td colspan="4" style="color:var(--dim)">Empty — upload a mod folder above</td></tr>';
+        return;
+      }
+      data.files.forEach(function (f) {
+        var tr = document.createElement('tr');
+        var td1 = document.createElement('td'); td1.textContent = f.path;
+        var td2 = document.createElement('td'); td2.textContent = fmtSize(f.size);
+        var td3 = document.createElement('td'); td3.className = 'sha'; td3.textContent = f.sha.substring(0, 23) + '…';
+        var td4 = document.createElement('td');
+        var del = document.createElement('button'); del.className = 'danger'; del.textContent = 'Remove';
+        del.onclick = function () { removeFile(f.path); };
+        td4.appendChild(del);
+        tr.appendChild(td1); tr.appendChild(td2); tr.appendChild(td3); tr.appendChild(td4);
+        rows.appendChild(tr);
+      });
+    })
+    .catch(function (e) { if (e.message !== 'auth') setStatus('Could not load: ' + e.message, 'bad'); });
+}
+
+function removeFile(path) {
+  fetch('/admin/api/delete?path=' + encodeURIComponent(path), { method: 'POST', headers: headers() })
+    .then(function (r) { return r.json(); })
+    .then(function () { refresh(); });
+}
+
+function regenerate() {
+  fetch('/admin/api/regenerate', { method: 'POST', headers: headers() })
+    .then(function (r) { return r.json(); })
+    .then(function (d) {
+      setStatus(d.ok ? 'Mod control regenerated. Clients will sync on their next connect.' : ('Failed: ' + d.error), d.ok ? 'ok' : 'bad');
+      refresh();
+    });
+}
+
+function uploadFiles(files) {
+  var list = [];
+  for (var i = 0; i < files.length; i++) {
+    var f = files[i];
+    var rel = f.webkitRelativePath || f.name;
+    if (/(^|\/)\.|\.(exe|bat|cmd|ps1|sh|msi|com|scr|vbs|js)$/i.test(rel)) continue;
+    list.push({ file: f, rel: rel });
+  }
+  if (!list.length) { setStatus('Nothing uploadable in that selection', 'bad'); return; }
+
+  var done = 0, failed = 0;
+  var prog = document.getElementById('uploadProgress');
+  var bar = document.getElementById('bar');
+  var label = document.getElementById('uploadLabel');
+  prog.style.display = 'block';
+
+  function next(idx) {
+    if (idx >= list.length) {
+      prog.style.display = 'none';
+      setStatus('Uploaded ' + done + ' file(s)' + (failed ? ', ' + failed + ' rejected' : '') + '. Click "Apply to mod control" to make them mandatory.', failed ? 'bad' : 'ok');
+      refresh();
+      return;
+    }
+    var item = list[idx];
+    label.textContent = item.rel + ' (' + (idx + 1) + '/' + list.length + ')';
+    bar.value = idx / list.length * 100;
+    item.file.arrayBuffer().then(function (buf) {
+      // uhttpsharp reads POST bodies as UTF-8 text, so binary must be base64 encoded
+      var bytes = new Uint8Array(buf), bin = '';
+      for (var b = 0; b < bytes.length; b++) bin += String.fromCharCode(bytes[b]);
+      var b64 = btoa(bin);
+      var h = headers(); h['Content-Type'] = 'text/plain';
+      return fetch('/admin/api/upload?path=' + encodeURIComponent(item.rel), {
+        method: 'POST', headers: h, body: b64
+      });
+    }).then(function (r) { return r.json(); })
+      .then(function (d) { if (d.ok) done++; else failed++; next(idx + 1); })
+      .catch(function () { failed++; next(idx + 1); });
+  }
+  next(0);
+}
+
+var drop = document.getElementById('drop');
+var folderInput = document.getElementById('folderInput');
+drop.onclick = function () { folderInput.click(); };
+folderInput.onchange = function () { uploadFiles(folderInput.files); folderInput.value = ''; };
+drop.ondragover = function (e) { e.preventDefault(); drop.classList.add('over'); };
+drop.ondragleave = function () { drop.classList.remove('over'); };
+drop.ondrop = function (e) {
+  e.preventDefault(); drop.classList.remove('over');
+  uploadFiles(e.dataTransfer.files);
+};
+
+refresh();
+</script>
+</body>
+</html>

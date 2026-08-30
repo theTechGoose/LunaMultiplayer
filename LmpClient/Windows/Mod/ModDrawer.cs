@@ -128,9 +128,50 @@ namespace LmpClient.Windows.Mod
                 GUILayout.EndHorizontal();
                 GUILayout.Space(10);
             }
-            
+
             GUILayout.EndScrollView();
+
+            DrawModpackSyncSection();
+
             GUILayout.EndVertical();
+        }
+
+        /// <summary>
+        /// When the server distributes its mods, offer a one click download instead of
+        /// making the player chase every file by hand
+        /// </summary>
+        private static void DrawModpackSyncSection()
+        {
+            if (!ModpackSyncSystem.SyncAvailable()) return;
+
+            GUILayout.Space(10);
+
+            switch (ModpackSyncSystem.State)
+            {
+                case ModpackSyncState.Idle:
+                    GUILayout.Label("This server can send you the required mods automatically.");
+                    if (GUILayout.Button("Download mods from server"))
+                        ModpackSyncSystem.StartSync();
+                    break;
+                case ModpackSyncState.CheckingManifest:
+                case ModpackSyncState.Installing:
+                    GUILayout.Label(ModpackSyncSystem.StatusText);
+                    break;
+                case ModpackSyncState.Downloading:
+                    GUILayout.Label($"Downloading {ModpackSyncSystem.FilesDone}/{ModpackSyncSystem.FilesTotal}...");
+                    GUILayout.Label(ModpackSyncSystem.StatusText);
+                    break;
+                case ModpackSyncState.Done:
+                    GUILayout.Label(ModpackSyncSystem.StatusText, BoldGreenLabelStyle);
+                    break;
+                case ModpackSyncState.Failed:
+                    GUILayout.Label(ModpackSyncSystem.StatusText, BoldRedLabelStyle);
+                    if (GUILayout.Button("Retry download"))
+                        ModpackSyncSystem.StartSync();
+                    break;
+            }
+
+            GUILayout.Space(10);
         }
     }
 }
