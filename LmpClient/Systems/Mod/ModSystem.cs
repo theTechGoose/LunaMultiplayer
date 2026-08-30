@@ -190,6 +190,13 @@ namespace LmpClient.Systems.Mod
         {
             var gameDataDir = CommonUtil.CombinePaths(MainSystem.KspPath, "GameData");
 
+            //Loose dlls at the GameData root (ModuleManager, TweakScale's 999_Scale_Redist, ...)
+            //are mods too - without this they can never satisfy a mandatory file check
+            foreach (var file in Directory.GetFiles(gameDataDir, "*.dll", SearchOption.TopDirectoryOnly))
+            {
+                yield return file;
+            }
+
             foreach (var modDirectory in Directory.GetDirectories(gameDataDir))
             {
                 var relPathFolder = modDirectory.Substring(modDirectory.ToLower().IndexOf("gamedata", StringComparison.Ordinal) + 9).Replace("\\", "/");
