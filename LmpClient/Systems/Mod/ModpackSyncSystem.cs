@@ -196,6 +196,11 @@ $ErrorActionPreference = 'Stop'
 try { $Host.UI.RawUI.WindowTitle = 'LMP Mod Installer' } catch {}
 
 function Fail($msg) {
+    #If the LMP-shipped Harmony was moved aside for the CKAN handover, put it back
+    if ($script:harmonyBackup -and (Test-Path $script:harmonyBackup) -and -not (Test-Path (Join-Path $gameDir 'GameData\000_Harmony'))) {
+        Write-Host 'Restoring the original 000_Harmony folder...' -ForegroundColor Yellow
+        Move-Item $script:harmonyBackup (Join-Path $gameDir 'GameData\000_Harmony')
+    }
     Write-Host """"
     Write-Host $msg -ForegroundColor Red
     Write-Host 'KSP was NOT relaunched. Fix the problem and run this installer again,' -ForegroundColor Yellow
@@ -242,12 +247,37 @@ if ($tokens.Count -gt 0) {
     & $ckan update --gamedir $gameDir --headless
     if ($LASTEXITCODE -ne 0) { Fail 'ckan update failed - see the output above.' }
 
+    #LMP ships GameData\000_Harmony itself, but several mods depend on the identical Harmony2
+    #package from CKAN, and CKAN refuses to overwrite files it does not own. Hand the folder
+    #over: move the LMP copy aside so CKAN installs and owns Harmony from now on. If CKAN
+    #doesn't need Harmony (or fails), the original is restored
+    $script:harmonyBackup = $null
+    $harmonyDir = Join-Path $gameDir 'GameData\000_Harmony'
+    $ckanOwnsHarmony = $false
+    try { $ckanOwnsHarmony = ((& $ckan list --gamedir $gameDir --porcelain 2>$null) -join ' ') -match 'Harmony2' } catch {}
+    if ((Test-Path $harmonyDir) -and -not $ckanOwnsHarmony) {
+        Write-Host 'Handing the 000_Harmony folder over to CKAN management...' -ForegroundColor Yellow
+        $script:harmonyBackup = Join-Path $gameDir 'LMPModpack\000_Harmony.backup'
+        if (Test-Path $script:harmonyBackup) { Remove-Item $script:harmonyBackup -Recurse -Force -Confirm:$false }
+        Move-Item $harmonyDir $script:harmonyBackup
+    }
+
     Write-Host """"
     Write-Host 'Step 2/3: Installing mods through CKAN.' -ForegroundColor Cyan
     Write-Host 'CKAN shows download speed and time remaining below as it works:' -ForegroundColor Cyan
     Write-Host """"
     & $ckan install --gamedir $gameDir --headless --no-recommends @tokens
     if ($LASTEXITCODE -ne 0) { Fail 'CKAN could not install the mods - see the output above.' }
+
+    #CKAN succeeded. If it did not install Harmony itself (nothing needed it), restore the original
+    if ($script:harmonyBackup -and (Test-Path $script:harmonyBackup)) {
+        if (-not (Test-Path $harmonyDir)) {
+            Move-Item $script:harmonyBackup $harmonyDir
+        } else {
+            Remove-Item $script:harmonyBackup -Recurse -Force -Confirm:$false
+        }
+        $script:harmonyBackup = $null
+    }
 } else {
     Write-Host 'No CKAN mods in this order.'
 }
