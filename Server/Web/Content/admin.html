@@ -30,6 +30,18 @@
   progress { width:100%; height:8px; }
   .hint { font-size:12px; color:var(--dim); margin-top:8px; }
   .badge { display:inline-block; background:#243044; color:var(--accent); border-radius:10px; padding:0 8px; font-size:11px; margin-left:6px; }
+  .mod { display:flex; align-items:center; gap:14px; padding:12px 4px; border-bottom:1px solid var(--border); }
+  .mod:last-child { border-bottom:0; }
+  .mod .info { flex:1; min-width:0; }
+  .mod .name { font-weight:600; }
+  .mod .meta { font-size:12px; color:var(--dim); }
+  .switch { position:relative; width:46px; height:26px; flex:0 0 auto; }
+  .switch input { opacity:0; width:0; height:0; }
+  .slider { position:absolute; inset:0; background:#3a4453; border-radius:26px; cursor:pointer; transition:.2s; }
+  .slider:before { content:""; position:absolute; height:20px; width:20px; left:3px; top:3px; background:#fff; border-radius:50%; transition:.2s; }
+  .switch input:checked + .slider { background:var(--ok); }
+  .switch input:checked + .slider:before { transform:translateX(20px); }
+  .switch input:disabled + .slider { opacity:.5; cursor:default; }
 </style>
 </head>
 <body>
@@ -45,7 +57,13 @@
     </div>
   </div>
 
-  <h2>Upload mods</h2>
+  <h2>Mods <span class="badge" id="catCount"></span></h2>
+  <div class="panel">
+    <div id="catalog"><div class="hint">Loading mod catalog&hellip;</div></div>
+    <div class="hint" style="margin-top:12px">Flip a mod on and your brother's client is told it's required; next time he connects, the LMP mod window offers a one-click download. Flip it off and it's no longer sent. Changes apply on his next connect.</div>
+  </div>
+
+  <h2>Add mods manually</h2>
   <div class="panel">
     <div class="drop" id="drop">
       Drop mod files here, or click to pick a <b>mod folder</b> from your GameData
@@ -110,6 +128,7 @@ function refresh() {
       document.getElementById('authPanel').style.display = data.passwordRequired && !pw ? 'block' : 'none';
       document.getElementById('serverName').textContent = data.serverName + ' — mod distribution ' + (data.modpackPort ? 'on port ' + data.modpackPort : 'DISABLED (enable the website in WebsiteSettings.xml)');
       document.getElementById('fileCount').textContent = data.files.length + ' file(s)';
+      renderCatalog(data.catalog || []);
       var rows = document.getElementById('fileRows');
       rows.innerHTML = '';
       if (!data.files.length) {
@@ -132,6 +151,52 @@ function refresh() {
     .catch(function (e) { if (e.message !== 'auth') setStatus('Could not load: ' + e.message, 'bad'); });
 }
 
+function renderCatalog(catalog) {
+  document.getElementById('catCount').textContent = catalog.length + ' mod(s)';
+  var box = document.getElementById('catalog');
+  box.innerHTML = '';
+  if (!catalog.length) {
+    box.innerHTML = '<div class="hint">No mods in the catalog yet. Add them below, or ask Claude to stage a list of mods for you.</div>';
+    return;
+  }
+  catalog.forEach(function (m) {
+    var row = document.createElement('div'); row.className = 'mod';
+
+    var info = document.createElement('div'); info.className = 'info';
+    var name = document.createElement('div'); name.className = 'name'; name.textContent = m.name;
+    var meta = document.createElement('div'); meta.className = 'meta';
+    var mb = m.totalBytes > 1048576 ? (m.totalBytes / 1048576).toFixed(1) + ' MB' : (m.totalBytes / 1024).toFixed(0) + ' KB';
+    meta.textContent = m.fileCount + ' file(s), ' + mb + (m.description ? ' — ' + m.description : '');
+    info.appendChild(name); info.appendChild(meta);
+
+    var sw = document.createElement('label'); sw.className = 'switch';
+    var cb = document.createElement('input'); cb.type = 'checkbox'; cb.checked = m.enabled;
+    cb.onchange = function () { toggleMod(m.name, cb.checked, cb); };
+    var sl = document.createElement('span'); sl.className = 'slider';
+    sw.appendChild(cb); sw.appendChild(sl);
+
+    row.appendChild(info); row.appendChild(sw);
+    box.appendChild(row);
+  });
+}
+
+function toggleMod(name, enabled, cb) {
+  cb.disabled = true;
+  fetch('/admin/api/toggle?name=' + encodeURIComponent(name) + '&enabled=' + enabled, { method: 'POST', headers: headers() })
+    .then(function (r) { return r.json(); })
+    .then(function (d) {
+      cb.disabled = false;
+      if (d.ok) {
+        setStatus((enabled ? 'Enabled ' : 'Disabled ') + name + '. Applies on your brother’s next connect.', 'ok');
+      } else {
+        cb.checked = !enabled;
+        setStatus('Failed: ' + (d.error || 'unknown'), 'bad');
+      }
+      refresh();
+    })
+    .catch(function (e) { cb.disabled = false; cb.checked = !enabled; setStatus('Failed: ' + e.message, 'bad'); });
+}
+
 function removeFile(path) {
   fetch('/admin/api/delete?path=' + encodeURIComponent(path), { method: 'POST', headers: headers() })
     .then(function (r) { return r.json(); })
@@ -149,10 +214,13 @@ function regenerate() {
 
 function uploadFiles(files) {
   var list = [];
+  var modName = '';
   for (var i = 0; i < files.length; i++) {
     var f = files[i];
     var rel = f.webkitRelativePath || f.name;
     if (/(^|\/)\.|\.(exe|bat|cmd|ps1|sh|msi|com|scr|vbs|js)$/i.test(rel)) continue;
+    // the top folder name becomes the catalog mod name
+    if (!modName && rel.indexOf('/') > 0) modName = rel.split('/')[0];
     list.push({ file: f, rel: rel });
   }
   if (!list.length) { setStatus('Nothing uploadable in that selection', 'bad'); return; }
@@ -179,9 +247,9 @@ function uploadFiles(files) {
       for (var b = 0; b < bytes.length; b++) bin += String.fromCharCode(bytes[b]);
       var b64 = btoa(bin);
       var h = headers(); h['Content-Type'] = 'text/plain';
-      return fetch('/admin/api/upload?path=' + encodeURIComponent(item.rel), {
-        method: 'POST', headers: h, body: b64
-      });
+      var url = '/admin/api/upload?path=' + encodeURIComponent(item.rel);
+      if (modName) url += '&mod=' + encodeURIComponent(modName);
+      return fetch(url, { method: 'POST', headers: h, body: b64 });
     }).then(function (r) { return r.json(); })
       .then(function (d) { if (d.ok) done++; else failed++; next(idx + 1); })
       .catch(function () { failed++; next(idx + 1); });

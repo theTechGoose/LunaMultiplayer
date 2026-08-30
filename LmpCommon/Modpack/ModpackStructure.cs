@@ -13,15 +13,32 @@ namespace LmpCommon.Modpack
         /// <summary>Sha256 in the same dash separated format as Common.CalculateSha256FileHash</summary>
         public string Sha { get; set; }
         public long Size { get; set; }
+        /// <summary>
+        /// Name of the catalog mod this file belongs to. Files uploaded loose (no mod) leave this empty
+        /// </summary>
+        public string Mod { get; set; } = "";
     }
 
     /// <summary>
-    /// Manifest of all the files the server can distribute to clients.
+    /// A named mod in the server's catalog. The admin flips Enabled on/off; when enabled, all the
+    /// files tagged with this Name are distributed to clients and required by the mod control file
+    /// </summary>
+    public class ModpackCatalogEntry
+    {
+        public string Name { get; set; }
+        public bool Enabled { get; set; }
+        /// <summary>Optional one line description / attribution shown in the admin app</summary>
+        public string Description { get; set; } = "";
+    }
+
+    /// <summary>
+    /// Manifest of all the files the server can distribute to clients, plus the catalog of named mods.
     /// Serialized as XML both for persistence on the server and for the /modpack/manifest endpoint
     /// so the client can read it with LunaXmlSerializer
     /// </summary>
     public class ModpackManifest
     {
         public List<ModpackFile> Files { get; set; } = new List<ModpackFile>();
+        public List<ModpackCatalogEntry> Catalog { get; set; } = new List<ModpackCatalogEntry>();
     }
 }

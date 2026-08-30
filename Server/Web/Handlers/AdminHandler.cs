@@ -70,6 +70,9 @@ namespace Server.Web.Handlers
                         ModStoreSystem.RegenerateModControl();
                         RespondJson(context, HttpResponseCode.Ok, new { ok = true });
                         return Task.CompletedTask;
+                    case "toggle":
+                        HandleToggle(context);
+                        return Task.CompletedTask;
                 }
             }
 
@@ -117,14 +120,39 @@ namespace Server.Web.Handlers
 
             var mandatory = ModFileSystem.ModControl?.MandatoryPlugins?.Select(p => p.FilePath).ToArray() ?? Array.Empty<string>();
 
+            var catalog = ModStoreSystem.GetCatalogSummary()
+                .Select(m => new { name = m.Name, enabled = m.Enabled, description = m.Description, fileCount = m.FileCount, totalBytes = m.TotalBytes })
+                .ToArray();
+
             RespondJson(context, HttpResponseCode.Ok, new
             {
                 serverName = GeneralSettings.SettingsStore.ServerName,
                 passwordRequired = !string.IsNullOrEmpty(GeneralSettings.SettingsStore.Password),
                 modpackPort = WebsiteSettings.SettingsStore.EnableWebsite ? WebsiteSettings.SettingsStore.Port : 0,
+                catalog,
                 files,
                 mandatoryPlugins = mandatory
             });
+        }
+
+        private static void HandleToggle(IHttpContext context)
+        {
+            var name = GetQueryParameter(context.Request, "name");
+            var enabledStr = GetQueryParameter(context.Request, "enabled");
+            if (string.IsNullOrEmpty(name) || enabledStr == null)
+            {
+                RespondJson(context, HttpResponseCode.BadRequest, new { error = "Missing name or enabled parameter" });
+                return;
+            }
+
+            var enabled = string.Equals(enabledStr, "true", StringComparison.OrdinalIgnoreCase);
+            if (!ModStoreSystem.SetModEnabled(Uri.UnescapeDataString(name), enabled))
+            {
+                RespondJson(context, HttpResponseCode.BadRequest, new { error = "Mod not found in catalog" });
+                return;
+            }
+
+            RespondJson(context, HttpResponseCode.Ok, new { ok = true, name, enabled });
         }
 
         private static void HandleUpload(IHttpContext context)
@@ -151,14 +179,22 @@ namespace Server.Web.Handlers
                 return;
             }
 
-            var entry = ModStoreSystem.AddFile(Uri.UnescapeDataString(relativePath), fileBytes);
+            //Optional mod tag: groups this file under a catalog mod that can be toggled on/off
+            var modName = GetQueryParameter(context.Request, "mod");
+            if (!string.IsNullOrEmpty(modName))
+            {
+                modName = Uri.UnescapeDataString(modName);
+                ModStoreSystem.EnsureCatalogEntry(modName);
+            }
+
+            var entry = ModStoreSystem.AddFile(Uri.UnescapeDataString(relativePath), fileBytes, modName ?? "");
             if (entry == null)
             {
                 RespondJson(context, HttpResponseCode.BadRequest, new { error = "File rejected: invalid path, protected folder or forbidden extension" });
                 return;
             }
 
-            RespondJson(context, HttpResponseCode.Ok, new { ok = true, path = entry.FilePath, sha = entry.Sha, size = entry.Size });
+            RespondJson(context, HttpResponseCode.Ok, new { ok = true, path = entry.FilePath, sha = entry.Sha, size = entry.Size, mod = entry.Mod });
         }
 
         private static void HandleDelete(IHttpContext context)

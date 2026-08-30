@@ -87,9 +87,10 @@ namespace Server.System
         }
 
         /// <summary>
-        /// Adds or replaces a file in the store. Returns the manifest entry or null if rejected
+        /// Adds or replaces a file in the store. Returns the manifest entry or null if rejected.
+        /// modName tags the file so it can be enabled/disabled as part of a catalog mod (empty = loose)
         /// </summary>
-        public static ModpackFile AddFile(string relativePath, byte[] data)
+        public static ModpackFile AddFile(string relativePath, byte[] data, string modName = "")
         {
             var sanitizedPath = SanitizeRelativePath(relativePath);
             if (sanitizedPath == null || data == null || data.Length == 0)
@@ -109,16 +110,90 @@ namespace Server.System
                     existing.Sha = sha;
                     existing.Size = data.Length;
                     existing.FilePath = sanitizedPath;
+                    if (!string.IsNullOrEmpty(modName)) existing.Mod = modName;
                     RemoveOrphanedStoreFile(oldSha);
                 }
                 else
                 {
-                    Manifest.Files.Add(new ModpackFile { FilePath = sanitizedPath, Sha = sha, Size = data.Length });
+                    Manifest.Files.Add(new ModpackFile { FilePath = sanitizedPath, Sha = sha, Size = data.Length, Mod = modName ?? "" });
                 }
 
                 SaveManifest();
                 return Manifest.Files.First(f => string.Equals(f.FilePath, sanitizedPath, StringComparison.OrdinalIgnoreCase));
             }
+        }
+
+        /// <summary>
+        /// Creates the catalog entry for a mod if it doesn't exist yet (default disabled)
+        /// </summary>
+        public static void EnsureCatalogEntry(string name, string description = "")
+        {
+            if (string.IsNullOrWhiteSpace(name)) return;
+            lock (StoreLock)
+            {
+                var entry = Manifest.Catalog.FirstOrDefault(m => string.Equals(m.Name, name, StringComparison.OrdinalIgnoreCase));
+                if (entry == null)
+                {
+                    Manifest.Catalog.Add(new ModpackCatalogEntry { Name = name, Enabled = false, Description = description ?? "" });
+                }
+                else if (!string.IsNullOrEmpty(description))
+                {
+                    entry.Description = description;
+                }
+                SaveManifest();
+            }
+        }
+
+        /// <summary>
+        /// Enables or disables a catalog mod and regenerates the mod control so the change takes effect
+        /// </summary>
+        public static bool SetModEnabled(string name, bool enabled)
+        {
+            lock (StoreLock)
+            {
+                var entry = Manifest.Catalog.FirstOrDefault(m => string.Equals(m.Name, name, StringComparison.OrdinalIgnoreCase));
+                if (entry == null) return false;
+
+                entry.Enabled = enabled;
+                SaveManifest();
+            }
+
+            RegenerateModControl();
+            return true;
+        }
+
+        /// <summary>
+        /// Removes a catalog mod and every file tagged with it
+        /// </summary>
+        public static bool RemoveMod(string name)
+        {
+            lock (StoreLock)
+            {
+                var entry = Manifest.Catalog.FirstOrDefault(m => string.Equals(m.Name, name, StringComparison.OrdinalIgnoreCase));
+                if (entry == null) return false;
+
+                var files = Manifest.Files.Where(f => string.Equals(f.Mod, name, StringComparison.OrdinalIgnoreCase)).ToList();
+                foreach (var file in files)
+                {
+                    Manifest.Files.Remove(file);
+                    RemoveOrphanedStoreFile(file.Sha);
+                }
+                Manifest.Catalog.Remove(entry);
+                SaveManifest();
+            }
+
+            RegenerateModControl();
+            return true;
+        }
+
+        /// <summary>
+        /// A file is distributed to clients when it is loose (no mod) or belongs to an enabled catalog mod
+        /// </summary>
+        private static bool IsFileDistributed(ModpackFile file)
+        {
+            if (string.IsNullOrEmpty(file.Mod)) return true;
+            var entry = Manifest.Catalog.FirstOrDefault(m => string.Equals(m.Name, file.Mod, StringComparison.OrdinalIgnoreCase));
+            return entry != null && entry.Enabled;
         }
 
         public static bool RemoveFile(string relativePath)
@@ -163,6 +238,7 @@ namespace Server.System
                 var modControl = ModFileSystem.ModControl ?? new ModControlStructure();
 
                 modControl.MandatoryPlugins = Manifest.Files
+                    .Where(IsFileDistributed)
                     .Where(f => Path.GetExtension(f.FilePath).Equals(".dll", StringComparison.OrdinalIgnoreCase))
                     .Select(f => new DllFile
                     {
@@ -178,15 +254,42 @@ namespace Server.System
                 LunaXmlSerializer.WriteToXmlFile(modControl, ServerContext.ModFilePath);
                 ModFileSystem.LoadModFile();
 
-                LunaLog.Normal($"Mod control file regenerated. {modControl.MandatoryPlugins.Count} mandatory dll/s from the mod store");
+                LunaLog.Normal($"Mod control file regenerated. {modControl.MandatoryPlugins.Count} mandatory dll/s from enabled mods");
             }
         }
 
+        /// <summary>
+        /// The manifest served to clients: only the files that are actually distributed (loose or from
+        /// an enabled mod). A disabled mod's files must not appear or clients would try to install them
+        /// </summary>
         public static string GetManifestXml()
         {
             lock (StoreLock)
             {
-                return LunaXmlSerializer.SerializeToXml(Manifest);
+                var distributed = new ModpackManifest
+                {
+                    Files = Manifest.Files.Where(IsFileDistributed).ToList(),
+                    Catalog = Manifest.Catalog
+                };
+                return LunaXmlSerializer.SerializeToXml(distributed);
+            }
+        }
+
+        /// <summary>
+        /// Full admin view: every catalog mod with its enabled state and file/byte counts
+        /// </summary>
+        public static List<(string Name, bool Enabled, string Description, int FileCount, long TotalBytes)> GetCatalogSummary()
+        {
+            lock (StoreLock)
+            {
+                return Manifest.Catalog
+                    .OrderBy(m => m.Name, StringComparer.OrdinalIgnoreCase)
+                    .Select(m =>
+                    {
+                        var files = Manifest.Files.Where(f => string.Equals(f.Mod, m.Name, StringComparison.OrdinalIgnoreCase)).ToList();
+                        return (m.Name, m.Enabled, m.Description, files.Count, files.Sum(f => f.Size));
+                    })
+                    .ToList();
             }
         }
 
