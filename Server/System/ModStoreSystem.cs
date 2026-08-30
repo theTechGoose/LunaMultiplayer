@@ -46,7 +46,7 @@ namespace Server.System
                     try
                     {
                         Manifest = LunaXmlSerializer.ReadXmlFromPath<ModpackManifest>(ManifestPath);
-                        Manifest.Files = Manifest.Files?.Where(f => File.Exists(GetStorePath(f.Sha))).ToList() ?? new List<ModpackFile>();
+                        Manifest.Files = Manifest.Files ?? new List<ModpackFile>();
                     }
                     catch (Exception e)
                     {
@@ -55,7 +55,11 @@ namespace Server.System
                     }
                 }
 
-                LunaLog.Normal($"Mod store loaded. {Manifest.Files.Count} file/s available for distribution");
+                //A manifest entry without local bytes is legal (slim store): the sha/size still feed
+                //the mod control file, only downloads for that file would 404. CKAN-delivered mods
+                //never get downloaded from here, so their bytes can be pruned to save disk space
+                var withBytes = Manifest.Files.Count(f => File.Exists(GetStorePath(f.Sha)));
+                LunaLog.Normal($"Mod store loaded. {Manifest.Files.Count} file/s known, {withBytes} with local bytes");
             }
         }
 
