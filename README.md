@@ -29,6 +29,22 @@
 
 *Multiplayer mod for [Kerbal Space Program (KSP)](https://kerbalspaceprogram.com)*
 
+> ### About this fork
+> This fork adds **server-managed mod distribution** and a **docking authority fix** on
+> top of upstream LMP:
+> - A mod catalog on the server with per-mod on/off switches, managed from a web admin
+>   page (`http://localhost:8900/admin`, host machine only).
+> - **One-click mod install for players**: the server sends a version-pinned CKAN order;
+>   an external installer closes KSP, installs everything (CKAN for public mods, direct
+>   download for privately staged ones, with progress and time remaining), then
+>   relaunches the game. See **[INSTALL-CLIENT.md](INSTALL-CLIENT.md)**.
+> - A deterministic **docking arbiter** so two players docking no longer race each other
+>   and destroy the docking ports (upstream issue #380).
+> - Design notes in [Documentation/Proposals](Documentation/Proposals).
+>
+> Client and server from this fork must be used together; they are not compatible with
+> the upstream 0.29.x releases.
+
 ### Main features:
 
 - [x] Clean and optimized code, based on systems and windows which makes it easier to read and modify.
