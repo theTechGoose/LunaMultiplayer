@@ -121,7 +121,7 @@ namespace Server.Web.Handlers
             var mandatory = ModFileSystem.ModControl?.MandatoryPlugins?.Select(p => p.FilePath).ToArray() ?? Array.Empty<string>();
 
             var catalog = ModStoreSystem.GetCatalogSummary()
-                .Select(m => new { name = m.Name, enabled = m.Enabled, description = m.Description, fileCount = m.FileCount, totalBytes = m.TotalBytes })
+                .Select(m => new { name = m.Name, enabled = m.Enabled, description = m.Description, ckan = !string.IsNullOrEmpty(m.CkanIdentifiers), fileCount = m.FileCount, totalBytes = m.TotalBytes })
                 .ToArray();
 
             RespondJson(context, HttpResponseCode.Ok, new

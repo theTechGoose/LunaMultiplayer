@@ -60,7 +60,7 @@
   <h2>Mods <span class="badge" id="catCount"></span></h2>
   <div class="panel">
     <div id="catalog"><div class="hint">Loading mod catalog&hellip;</div></div>
-    <div class="hint" style="margin-top:12px">Flip a mod on and your brother's client is told it's required; next time he connects, the LMP mod window offers a one-click download. Flip it off and it's no longer sent. Changes apply on his next connect.</div>
+    <div class="hint" style="margin-top:12px">Flip a mod on and it becomes required; on their next connect, each player's LMP mod window offers a one-click install. CKAN mods are downloaded from their official sources on each player's own PC (version-pinned by this server); only manually staged mods are sent from here. Flip a mod off and it's no longer required.</div>
   </div>
 
   <h2>Add mods manually</h2>
@@ -166,7 +166,8 @@ function renderCatalog(catalog) {
     var name = document.createElement('div'); name.className = 'name'; name.textContent = m.name;
     var meta = document.createElement('div'); meta.className = 'meta';
     var mb = m.totalBytes > 1048576 ? (m.totalBytes / 1048576).toFixed(1) + ' MB' : (m.totalBytes / 1024).toFixed(0) + ' KB';
-    meta.textContent = m.fileCount + ' file(s), ' + mb + (m.description ? ' — ' + m.description : '');
+    var how = m.ckan ? 'installed via CKAN on each player’s PC' : 'sent from this server';
+    meta.textContent = m.fileCount + ' file(s), ' + mb + ' — ' + how + (m.description ? ' — ' + m.description : '');
     info.appendChild(name); info.appendChild(meta);
 
     var sw = document.createElement('label'); sw.className = 'switch';

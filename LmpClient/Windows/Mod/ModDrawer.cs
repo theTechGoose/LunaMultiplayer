@@ -149,11 +149,13 @@ namespace LmpClient.Windows.Mod
             switch (ModpackSyncSystem.State)
             {
                 case ModpackSyncState.Idle:
-                    GUILayout.Label("This server can send you the required mods automatically.");
-                    if (GUILayout.Button("Download mods from server"))
+                    GUILayout.Label("This server can install the required mods for you (via CKAN and the server's own store).");
+                    if (GUILayout.Button("Install required mods"))
                         ModpackSyncSystem.StartSync();
                     break;
                 case ModpackSyncState.CheckingManifest:
+                case ModpackSyncState.PreparingCkan:
+                case ModpackSyncState.RunningCkan:
                 case ModpackSyncState.Installing:
                     GUILayout.Label(ModpackSyncSystem.StatusText);
                     break;
@@ -166,7 +168,7 @@ namespace LmpClient.Windows.Mod
                     break;
                 case ModpackSyncState.Failed:
                     GUILayout.Label(ModpackSyncSystem.StatusText, BoldRedLabelStyle);
-                    if (GUILayout.Button("Retry download"))
+                    if (GUILayout.Button("Retry"))
                         ModpackSyncSystem.StartSync();
                     break;
             }

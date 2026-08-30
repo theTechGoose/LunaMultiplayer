@@ -14,7 +14,9 @@ namespace LmpCommon.Modpack
         public string Sha { get; set; }
         public long Size { get; set; }
         /// <summary>
-        /// Name of the catalog mod this file belongs to. Files uploaded loose (no mod) leave this empty
+        /// Catalog mod(s) this file belongs to, separated by '|' when a shared dependency serves
+        /// several mods. The file is distributed when ANY of them is enabled. Empty = loose file,
+        /// always distributed
         /// </summary>
         public string Mod { get; set; } = "";
     }
@@ -29,6 +31,12 @@ namespace LmpCommon.Modpack
         public bool Enabled { get; set; }
         /// <summary>Optional one line description / attribution shown in the admin app</summary>
         public string Description { get; set; } = "";
+        /// <summary>
+        /// Space separated CKAN "identifier=version" tokens. When set, clients install this mod by
+        /// running ckan against their own game instance (downloading from the mod's official source)
+        /// instead of downloading the files from this server. Empty = server distributes the files
+        /// </summary>
+        public string CkanIdentifiers { get; set; } = "";
     }
 
     /// <summary>

@@ -181,9 +181,11 @@ namespace Server.System
         }
 
         /// <summary>
-        /// Creates the catalog entry for a mod if it doesn't exist yet (default disabled)
+        /// Creates the catalog entry for a mod if it doesn't exist yet (default disabled).
+        /// ckanIdentifiers (space separated "id=version" tokens) marks the mod as CKAN-installable:
+        /// clients then run ckan for it instead of downloading the files from this server
         /// </summary>
-        public static void EnsureCatalogEntry(string name, string description = "")
+        public static void EnsureCatalogEntry(string name, string description = "", string ckanIdentifiers = null)
         {
             if (string.IsNullOrWhiteSpace(name)) return;
             lock (StoreLock)
@@ -191,12 +193,17 @@ namespace Server.System
                 var entry = Manifest.Catalog.FirstOrDefault(m => string.Equals(m.Name, name, StringComparison.OrdinalIgnoreCase));
                 if (entry == null)
                 {
-                    Manifest.Catalog.Add(new ModpackCatalogEntry { Name = name, Enabled = false, Description = description ?? "" });
+                    entry = new ModpackCatalogEntry { Name = name, Enabled = false, Description = description ?? "" };
+                    Manifest.Catalog.Add(entry);
                 }
                 else if (!string.IsNullOrEmpty(description))
                 {
                     entry.Description = description;
                 }
+
+                if (ckanIdentifiers != null)
+                    entry.CkanIdentifiers = ckanIdentifiers;
+
                 SaveManifest();
             }
         }
@@ -229,11 +236,21 @@ namespace Server.System
                 var entry = Manifest.Catalog.FirstOrDefault(m => string.Equals(m.Name, name, StringComparison.OrdinalIgnoreCase));
                 if (entry == null) return false;
 
-                var files = Manifest.Files.Where(f => string.Equals(f.Mod, name, StringComparison.OrdinalIgnoreCase)).ToList();
+                //Files exclusively owned by this mod are removed; shared dependency files just
+                //lose this mod from their tag list
+                var files = Manifest.Files.Where(f => FileModNames(f).Contains(name, StringComparer.OrdinalIgnoreCase)).ToList();
                 foreach (var file in files)
                 {
-                    Manifest.Files.Remove(file);
-                    RemoveOrphanedStoreFile(file.Sha);
+                    var remaining = FileModNames(file).Where(m => !string.Equals(m, name, StringComparison.OrdinalIgnoreCase)).ToArray();
+                    if (remaining.Length > 0)
+                    {
+                        file.Mod = string.Join("|", remaining);
+                    }
+                    else
+                    {
+                        Manifest.Files.Remove(file);
+                        RemoveOrphanedStoreFile(file.Sha);
+                    }
                 }
                 Manifest.Catalog.Remove(entry);
                 SaveManifest();
@@ -244,13 +261,29 @@ namespace Server.System
         }
 
         /// <summary>
-        /// A file is distributed to clients when it is loose (no mod) or belongs to an enabled catalog mod
+        /// The catalog mods a file belongs to ('|' separated for shared dependencies)
+        /// </summary>
+        private static string[] FileModNames(ModpackFile file)
+        {
+            return string.IsNullOrEmpty(file.Mod)
+                ? Array.Empty<string>()
+                : file.Mod.Split(new[] { '|' }, StringSplitOptions.RemoveEmptyEntries);
+        }
+
+        /// <summary>
+        /// A file is distributed to clients when it is loose (no mod) or when ANY of the catalog
+        /// mods it belongs to is enabled (shared dependencies serve several mods)
         /// </summary>
         private static bool IsFileDistributed(ModpackFile file)
         {
-            if (string.IsNullOrEmpty(file.Mod)) return true;
-            var entry = Manifest.Catalog.FirstOrDefault(m => string.Equals(m.Name, file.Mod, StringComparison.OrdinalIgnoreCase));
-            return entry != null && entry.Enabled;
+            var mods = FileModNames(file);
+            if (mods.Length == 0) return true;
+
+            return mods.Any(name =>
+            {
+                var entry = Manifest.Catalog.FirstOrDefault(m => string.Equals(m.Name, name, StringComparison.OrdinalIgnoreCase));
+                return entry != null && entry.Enabled;
+            });
         }
 
         public static bool RemoveFile(string relativePath)
@@ -458,9 +491,9 @@ namespace Server.System
         }
 
         /// <summary>
-        /// Full admin view: every catalog mod with its enabled state and file/byte counts
+        /// Full admin view: every catalog mod with its enabled state, delivery mechanism and file/byte counts
         /// </summary>
-        public static List<(string Name, bool Enabled, string Description, int FileCount, long TotalBytes)> GetCatalogSummary()
+        public static List<(string Name, bool Enabled, string Description, string CkanIdentifiers, int FileCount, long TotalBytes)> GetCatalogSummary()
         {
             lock (StoreLock)
             {
@@ -468,8 +501,8 @@ namespace Server.System
                     .OrderBy(m => m.Name, StringComparer.OrdinalIgnoreCase)
                     .Select(m =>
                     {
-                        var files = Manifest.Files.Where(f => string.Equals(f.Mod, m.Name, StringComparison.OrdinalIgnoreCase)).ToList();
-                        return (m.Name, m.Enabled, m.Description, files.Count, files.Sum(f => f.Size));
+                        var files = Manifest.Files.Where(f => FileModNames(f).Contains(m.Name, StringComparer.OrdinalIgnoreCase)).ToList();
+                        return (m.Name, m.Enabled, m.Description, m.CkanIdentifiers ?? "", files.Count, files.Sum(f => f.Size));
                     })
                     .ToList();
             }
