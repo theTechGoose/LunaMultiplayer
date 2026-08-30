@@ -185,7 +185,7 @@ namespace Server.System
         /// ckanIdentifiers (space separated "id=version" tokens) marks the mod as CKAN-installable:
         /// clients then run ckan for it instead of downloading the files from this server
         /// </summary>
-        public static void EnsureCatalogEntry(string name, string description = "", string ckanIdentifiers = null)
+        public static void EnsureCatalogEntry(string name, string description = "", string ckanIdentifiers = null, string removePaths = null)
         {
             if (string.IsNullOrWhiteSpace(name)) return;
             lock (StoreLock)
@@ -203,6 +203,9 @@ namespace Server.System
 
                 if (ckanIdentifiers != null)
                     entry.CkanIdentifiers = ckanIdentifiers;
+
+                if (removePaths != null)
+                    entry.RemovePaths = removePaths;
 
                 SaveManifest();
             }

@@ -96,6 +96,15 @@ namespace LmpClient.Systems.Mod
                                 SanitizeRelativePath(f.FilePath) != null)
                     .ToList();
 
+                //Conflicting-mod cleanup: enabled mods can declare GameData paths to delete first
+                var removePaths = catalog
+                    .Where(c => c.Enabled && !string.IsNullOrEmpty(c.RemovePaths))
+                    .SelectMany(c => c.RemovePaths.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries))
+                    .Select(SanitizeRelativePath)
+                    .Where(p => p != null)
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .ToList();
+
                 if (string.IsNullOrEmpty(ckanTokens) && serverFiles.Count == 0)
                 {
                     Fail("The server does not require any mods right now.");
@@ -112,6 +121,7 @@ namespace LmpClient.Systems.Mod
                     KspExe = CommonUtil.CombinePaths(MainSystem.KspPath, "KSP_x64.exe"),
                     CkanExeUrl = CkanDownloadUrl,
                     CkanTokens = ckanTokens,
+                    RemovePaths = removePaths,
                     Files = serverFiles
                 };
 
@@ -280,6 +290,22 @@ if ($tokens.Count -gt 0) {
     }
 } else {
     Write-Host 'No CKAN mods in this order.'
+}
+
+#Conflicting-mod cleanup declared by the server (e.g. stock EVE configs replaced by volumetrics)
+$removePaths = @()
+if ($o.RemovePaths -and $o.RemovePaths.string) { $removePaths = @($o.RemovePaths.string) }
+foreach ($rp in $removePaths) {
+    if (-not $rp) { continue }
+    $clean = $rp -replace '/', '\'
+    if ($clean -match '\.\.' -or $clean -match ':' -or $clean.StartsWith('\')) { continue }
+    $root = ($clean -split '\\')[0].ToLower()
+    if ($root -in @('squad','squadexpansion','lunamultiplayer','000_harmony')) { continue }
+    $target = Join-Path (Join-Path $gameDir 'GameData') $clean
+    if (Test-Path $target) {
+        Write-Host ""Removing conflicting mod files: GameData\$clean"" -ForegroundColor Yellow
+        Remove-Item $target -Recurse -Force -Confirm:$false
+    }
 }
 
 if ($files.Count -gt 0) {

@@ -37,6 +37,11 @@ namespace LmpCommon.Modpack
         /// instead of downloading the files from this server. Empty = server distributes the files
         /// </summary>
         public string CkanIdentifiers { get; set; } = "";
+        /// <summary>
+        /// Space separated GameData relative paths that clients DELETE before installing this mod,
+        /// for replacing conflicting mods (e.g. volumetric clouds replacing the stock EVE configs)
+        /// </summary>
+        public string RemovePaths { get; set; } = "";
     }
 
     /// <summary>
@@ -62,6 +67,8 @@ namespace LmpCommon.Modpack
         public string CkanExeUrl { get; set; }
         /// <summary>Space separated "identifier=version" tokens for ckan install</summary>
         public string CkanTokens { get; set; } = "";
+        /// <summary>GameData relative paths to delete before installing (conflicting mod cleanup)</summary>
+        public List<string> RemovePaths { get; set; } = new List<string>();
         /// <summary>Files served directly by the game server (non-CKAN mods)</summary>
         public List<ModpackFile> Files { get; set; } = new List<ModpackFile>();
     }
