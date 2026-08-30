@@ -100,7 +100,8 @@
 
 <script>
 'use strict';
-var pw = sessionStorage.getItem('lmpAdminPw') || '';
+var pw = '';
+try { pw = localStorage.getItem('lmpAdminPw') || ''; } catch (e) {}
 
 function headers() { return pw ? { 'X-LMP-Admin': pw } : {}; }
 
@@ -112,7 +113,7 @@ function setStatus(msg, cls) {
 
 function savePw() {
   pw = document.getElementById('pw').value;
-  sessionStorage.setItem('lmpAdminPw', pw);
+  try { localStorage.setItem('lmpAdminPw', pw); } catch (e) {}
   refresh();
 }
 
@@ -125,7 +126,12 @@ function fmtSize(n) {
 function refresh() {
   fetch('/admin/api/list', { headers: headers() })
     .then(function (r) {
-      if (r.status === 403) { document.getElementById('authPanel').style.display = 'block'; throw new Error('auth'); }
+      if (r.status === 403) {
+        document.getElementById('authPanel').style.display = 'block';
+        document.getElementById('catalog').innerHTML = '<div class="hint">Locked — enter the server password above and click Unlock.</div>';
+        document.getElementById('serverName').textContent = 'Locked';
+        throw new Error('auth');
+      }
       return r.json();
     })
     .then(function (data) {
