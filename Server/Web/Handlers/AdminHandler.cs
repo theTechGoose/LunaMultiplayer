@@ -73,6 +73,11 @@ namespace Server.Web.Handlers
                     case "toggle":
                         HandleToggle(context);
                         return Task.CompletedTask;
+                    case "toggleall":
+                        var enabledAll = string.Equals(GetQueryParameter(context.Request, "enabled"), "true", StringComparison.OrdinalIgnoreCase);
+                        ModStoreSystem.SetAllModsEnabled(enabledAll);
+                        RespondJson(context, HttpResponseCode.Ok, new { ok = true, enabled = enabledAll });
+                        return Task.CompletedTask;
                 }
             }
 

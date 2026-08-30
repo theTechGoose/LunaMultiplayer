@@ -59,6 +59,10 @@
 
   <h2>Mods <span class="badge" id="catCount"></span></h2>
   <div class="panel">
+    <div class="row" style="margin-bottom:10px">
+      <button onclick="toggleAll(true)">Enable all</button>
+      <button class="secondary" onclick="toggleAll(false)">Disable all</button>
+    </div>
     <div id="catalog"><div class="hint">Loading mod catalog&hellip;</div></div>
     <div class="hint" style="margin-top:12px">Flip a mod on and it becomes required; on their next connect, each player's LMP mod window offers a one-click install. CKAN mods are downloaded from their official sources on each player's own PC (version-pinned by this server); only manually staged mods are sent from here. Flip a mod off and it's no longer required.</div>
   </div>
@@ -181,8 +185,20 @@ function renderCatalog(catalog) {
   });
 }
 
+function toggleAll(enabled) {
+  setStatus('Applying... scanning mod configs, the first change after a server start can take a minute or two.', '');
+  fetch('/admin/api/toggleall?enabled=' + enabled, { method: 'POST', headers: headers() })
+    .then(function (r) { return r.json(); })
+    .then(function (d) {
+      setStatus(d.ok ? ((enabled ? 'Enabled' : 'Disabled') + ' every mod. Applies on each player’s next connect.') : ('Failed: ' + d.error), d.ok ? 'ok' : 'bad');
+      refresh();
+    })
+    .catch(function (e) { setStatus('Failed: ' + e.message, 'bad'); });
+}
+
 function toggleMod(name, enabled, cb) {
   cb.disabled = true;
+  setStatus('Applying... the first change after a server start can take a minute or two.', '');
   fetch('/admin/api/toggle?name=' + encodeURIComponent(name) + '&enabled=' + enabled, { method: 'POST', headers: headers() })
     .then(function (r) { return r.json(); })
     .then(function (d) {

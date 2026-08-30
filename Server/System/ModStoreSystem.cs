@@ -227,6 +227,21 @@ namespace Server.System
         }
 
         /// <summary>
+        /// Enables or disables every catalog mod at once, then regenerates the mod control
+        /// </summary>
+        public static void SetAllModsEnabled(bool enabled)
+        {
+            lock (StoreLock)
+            {
+                foreach (var entry in Manifest.Catalog)
+                    entry.Enabled = enabled;
+                SaveManifest();
+            }
+
+            RegenerateModControl();
+        }
+
+        /// <summary>
         /// Removes a catalog mod and every file tagged with it
         /// </summary>
         public static bool RemoveMod(string name)
@@ -365,6 +380,13 @@ namespace Server.System
         }
 
         /// <summary>
+        /// Cache of parse results per content sha, so toggling mods doesn't re-read thousands of
+        /// cfg files on every regeneration (only files never seen before are parsed)
+        /// </summary>
+        private static readonly Dictionary<string, (string[] Parts, string[] Resources)> CfgParseCache =
+            new Dictionary<string, (string[], string[])>(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>
         /// Scans the distributed .cfg files for PART and RESOURCE_DEFINITION nodes and collects their
         /// names. Handles ModuleManager copy prefixes (+/$/%) and KSP's underscore-to-dot conversion
         /// of part names. A rough parser on purpose: it errs on collecting too many names, never too few
@@ -375,10 +397,23 @@ namespace Server.System
             {
                 try
                 {
+                    if (CfgParseCache.TryGetValue(file.Sha, out var cached))
+                    {
+                        foreach (var p in cached.Parts) parts.Add(p);
+                        foreach (var r in cached.Resources) resources.Add(r);
+                        continue;
+                    }
+
                     var storePath = GetStorePath(file.Sha);
                     if (!File.Exists(storePath)) continue;
 
-                    ParseCfgText(File.ReadLines(storePath), parts, resources);
+                    var fileParts = new HashSet<string>();
+                    var fileResources = new HashSet<string>();
+                    ParseCfgText(File.ReadLines(storePath), fileParts, fileResources);
+
+                    CfgParseCache[file.Sha] = (fileParts.ToArray(), fileResources.ToArray());
+                    foreach (var p in fileParts) parts.Add(p);
+                    foreach (var r in fileResources) resources.Add(r);
                 }
                 catch (Exception e)
                 {
