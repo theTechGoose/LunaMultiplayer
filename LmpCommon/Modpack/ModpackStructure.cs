@@ -49,4 +49,20 @@ namespace LmpCommon.Modpack
         public List<ModpackFile> Files { get; set; } = new List<ModpackFile>();
         public List<ModpackCatalogEntry> Catalog { get; set; } = new List<ModpackCatalogEntry>();
     }
+
+    /// <summary>
+    /// Work order the in-game client writes for the external installer script: the game quits,
+    /// the installer runs ckan and downloads the server-distributed files, then relaunches KSP
+    /// </summary>
+    public class ModpackInstallOrder
+    {
+        public string BaseUrl { get; set; }
+        public string GameDir { get; set; }
+        public string KspExe { get; set; }
+        public string CkanExeUrl { get; set; }
+        /// <summary>Space separated "identifier=version" tokens for ckan install</summary>
+        public string CkanTokens { get; set; } = "";
+        /// <summary>Files served directly by the game server (non-CKAN mods)</summary>
+        public List<ModpackFile> Files { get; set; } = new List<ModpackFile>();
+    }
 }

@@ -149,22 +149,18 @@ namespace LmpClient.Windows.Mod
             switch (ModpackSyncSystem.State)
             {
                 case ModpackSyncState.Idle:
-                    GUILayout.Label("This server can install the required mods for you (via CKAN and the server's own store).");
-                    if (GUILayout.Button("Install required mods"))
+                    GUILayout.Label("This server can install the required mods for you.");
+                    GUILayout.Label("KSP will close, an installer window shows the progress, then KSP relaunches.");
+                    if (GUILayout.Button("Close KSP and install mods"))
                         ModpackSyncSystem.StartSync();
                     break;
                 case ModpackSyncState.CheckingManifest:
-                case ModpackSyncState.PreparingCkan:
-                case ModpackSyncState.RunningCkan:
-                case ModpackSyncState.Installing:
                     GUILayout.Label(ModpackSyncSystem.StatusText);
                     break;
-                case ModpackSyncState.Downloading:
-                    GUILayout.Label($"Downloading {ModpackSyncSystem.FilesDone}/{ModpackSyncSystem.FilesTotal}...");
-                    GUILayout.Label(ModpackSyncSystem.StatusText);
-                    break;
-                case ModpackSyncState.Done:
+                case ModpackSyncState.QuitGame:
                     GUILayout.Label(ModpackSyncSystem.StatusText, BoldGreenLabelStyle);
+                    //The installer window is up and waiting for this process to end
+                    Application.Quit();
                     break;
                 case ModpackSyncState.Failed:
                     GUILayout.Label(ModpackSyncSystem.StatusText, BoldRedLabelStyle);
