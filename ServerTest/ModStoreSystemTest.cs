@@ -69,4 +69,77 @@ namespace ServerTest
             Assert.IsNull(ModStoreSystem.SanitizeRelativePath("   "));
         }
     }
+
+    /// <summary>
+    /// The cfg parser feeds AllowedParts/AllowedResources during mod control regeneration.
+    /// Missing a part name blocks that part from launching in game, so pin the behavior
+    /// </summary>
+    [TestClass]
+    public class ModStoreCfgParserTest
+    {
+        private static (System.Collections.Generic.HashSet<string> parts, System.Collections.Generic.HashSet<string> resources) Parse(params string[] lines)
+        {
+            var parts = new System.Collections.Generic.HashSet<string>();
+            var resources = new System.Collections.Generic.HashSet<string>();
+            ModStoreSystem.ParseCfgText(lines, parts, resources);
+            return (parts, resources);
+        }
+
+        [TestMethod]
+        public void ParsesStockStylePart()
+        {
+            var (parts, _) = Parse("PART", "{", "\tname = mk1-3pod", "\tmodule = Part", "\tMODULE", "\t{", "\t\tname = ModuleCommand", "\t}", "}");
+            Assert.IsTrue(parts.Contains("mk1-3pod"));
+            //The MODULE child's name must NOT be collected as a part
+            Assert.IsFalse(parts.Contains("ModuleCommand"));
+        }
+
+        [TestMethod]
+        public void ConvertsUnderscoresToDots()
+        {
+            var (parts, _) = Parse("PART", "{", "name = my_cool_part", "}");
+            Assert.IsTrue(parts.Contains("my.cool.part"));
+        }
+
+        [TestMethod]
+        public void ParsesBraceOnSameLine()
+        {
+            var (parts, _) = Parse("PART {", "name = samelinepart", "}");
+            Assert.IsTrue(parts.Contains("samelinepart"));
+        }
+
+        [TestMethod]
+        public void ParsesModuleManagerCopyWithRename()
+        {
+            var (parts, _) = Parse("+PART[oldPart]", "{", "@name = clonedPart", "}");
+            Assert.IsTrue(parts.Contains("clonedPart"));
+        }
+
+        [TestMethod]
+        public void ParsesResourceDefinitions()
+        {
+            var (_, resources) = Parse("RESOURCE_DEFINITION", "{", "name = LqdHydrogen", "density = 0.00007085", "}");
+            Assert.IsTrue(resources.Contains("LqdHydrogen"));
+        }
+
+        [TestMethod]
+        public void IgnoresPartUpgradeNodes()
+        {
+            var (parts, _) = Parse("PARTUPGRADE", "{", "name = notAPart", "}");
+            Assert.IsFalse(parts.Contains("notAPart"));
+        }
+
+        [TestMethod]
+        public void ParsesMultipleNodesInOneFile()
+        {
+            var (parts, resources) = Parse(
+                "PART", "{", "name = partA", "}",
+                "// a comment",
+                "PART { name = partB }",
+                "RESOURCE_DEFINITION", "{", "name = ResX", "}");
+            Assert.IsTrue(parts.Contains("partA"));
+            Assert.IsTrue(parts.Contains("partB"));
+            Assert.IsTrue(resources.Contains("ResX"));
+        }
+    }
 }

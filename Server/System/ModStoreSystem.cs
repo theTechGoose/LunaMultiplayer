@@ -124,6 +124,63 @@ namespace Server.System
         }
 
         /// <summary>
+        /// Bulk import of local files (used by import tooling on the server machine). Same rules as
+        /// AddFile but the manifest is saved once at the end instead of per file. Returns the number
+        /// of imported files and the list of rejected paths
+        /// </summary>
+        public static (int Imported, List<string> Rejected) ImportLocalFiles(IEnumerable<(string RelativePath, string SourcePath, string Mod)> files)
+        {
+            var imported = 0;
+            var rejected = new List<string>();
+
+            lock (StoreLock)
+            {
+                foreach (var (relativePath, sourcePath, mod) in files)
+                {
+                    var sanitizedPath = SanitizeRelativePath(relativePath);
+                    if (sanitizedPath == null || !File.Exists(sourcePath))
+                    {
+                        rejected.Add(relativePath);
+                        continue;
+                    }
+
+                    var data = File.ReadAllBytes(sourcePath);
+                    if (data.Length == 0)
+                    {
+                        rejected.Add(relativePath);
+                        continue;
+                    }
+
+                    var sha = Common.CalculateSha256Hash(data);
+                    var storePath = GetStorePath(sha);
+                    if (!File.Exists(storePath))
+                        File.WriteAllBytes(storePath, data);
+
+                    var existing = Manifest.Files.FirstOrDefault(f => string.Equals(f.FilePath, sanitizedPath, StringComparison.OrdinalIgnoreCase));
+                    if (existing != null)
+                    {
+                        var oldSha = existing.Sha;
+                        existing.Sha = sha;
+                        existing.Size = data.Length;
+                        existing.FilePath = sanitizedPath;
+                        existing.Mod = mod ?? "";
+                        RemoveOrphanedStoreFile(oldSha);
+                    }
+                    else
+                    {
+                        Manifest.Files.Add(new ModpackFile { FilePath = sanitizedPath, Sha = sha, Size = data.Length, Mod = mod ?? "" });
+                    }
+
+                    imported++;
+                }
+
+                SaveManifest();
+            }
+
+            return (imported, rejected);
+        }
+
+        /// <summary>
         /// Creates the catalog entry for a mod if it doesn't exist yet (default disabled)
         /// </summary>
         public static void EnsureCatalogEntry(string name, string description = "")
@@ -228,8 +285,9 @@ namespace Server.System
         }
 
         /// <summary>
-        /// Rewrites LMPModControl.xml so every dll in the store is a mandatory plugin with a pinned sha
-        /// and reloads it so future handshakes use the new file
+        /// Rewrites LMPModControl.xml so every dll in the store is a mandatory plugin with a pinned sha,
+        /// extends the allowed parts/resources lists with everything the distributed cfg files define
+        /// (or launches with modded parts would be blocked), and reloads it for future handshakes
         /// </summary>
         public static void RegenerateModControl()
         {
@@ -237,8 +295,9 @@ namespace Server.System
             {
                 var modControl = ModFileSystem.ModControl ?? new ModControlStructure();
 
-                modControl.MandatoryPlugins = Manifest.Files
-                    .Where(IsFileDistributed)
+                var distributedFiles = Manifest.Files.Where(IsFileDistributed).ToList();
+
+                modControl.MandatoryPlugins = distributedFiles
                     .Where(f => Path.GetExtension(f.FilePath).Equals(".dll", StringComparison.OrdinalIgnoreCase))
                     .Select(f => new DllFile
                     {
@@ -249,12 +308,135 @@ namespace Server.System
                     })
                     .ToList();
 
+                //Start from the stock lists and add everything the distributed mods define. Over-allowing
+                //is harmless; under-allowing blocks vessels from launching with a "banned parts" dialog
+                var defaults = new ModControlStructure();
+                defaults.SetDefaultAllowedParts();
+                defaults.SetDefaultAllowedResources();
+
+                var parts = new HashSet<string>(defaults.AllowedParts, StringComparer.Ordinal);
+                var resources = new HashSet<string>(defaults.AllowedResources, StringComparer.Ordinal);
+                ParseCfgDefinitions(distributedFiles, parts, resources);
+
+                modControl.AllowedParts = parts.ToList();
+                modControl.AllowedResources = resources.ToList();
+
                 modControl.ModpackPort = WebsiteSettings.SettingsStore.EnableWebsite ? WebsiteSettings.SettingsStore.Port : 0;
 
                 LunaXmlSerializer.WriteToXmlFile(modControl, ServerContext.ModFilePath);
                 ModFileSystem.LoadModFile();
 
-                LunaLog.Normal($"Mod control file regenerated. {modControl.MandatoryPlugins.Count} mandatory dll/s from enabled mods");
+                LunaLog.Normal($"Mod control file regenerated. {modControl.MandatoryPlugins.Count} mandatory dll/s, " +
+                               $"{modControl.AllowedParts.Count} allowed parts, {modControl.AllowedResources.Count} allowed resources");
+            }
+        }
+
+        /// <summary>
+        /// Scans the distributed .cfg files for PART and RESOURCE_DEFINITION nodes and collects their
+        /// names. Handles ModuleManager copy prefixes (+/$/%) and KSP's underscore-to-dot conversion
+        /// of part names. A rough parser on purpose: it errs on collecting too many names, never too few
+        /// </summary>
+        private static void ParseCfgDefinitions(List<ModpackFile> distributedFiles, HashSet<string> parts, HashSet<string> resources)
+        {
+            foreach (var file in distributedFiles.Where(f => Path.GetExtension(f.FilePath).Equals(".cfg", StringComparison.OrdinalIgnoreCase)))
+            {
+                try
+                {
+                    var storePath = GetStorePath(file.Sha);
+                    if (!File.Exists(storePath)) continue;
+
+                    ParseCfgText(File.ReadLines(storePath), parts, resources);
+                }
+                catch (Exception e)
+                {
+                    LunaLog.Warning($"Could not parse cfg {file.FilePath}: {e.Message}");
+                }
+            }
+        }
+
+        /// <summary>
+        /// Parses one cfg file's lines for PART / RESOURCE_DEFINITION names. Public for testing.
+        /// Lines are normalized so braces become their own tokens, which makes one-line nodes
+        /// like "PART { name = x }" parse the same as multi-line ones
+        /// </summary>
+        public static void ParseCfgText(IEnumerable<string> cfgLines, HashSet<string> parts, HashSet<string> resources)
+        {
+            string currentNode = null;
+            var depth = 0;
+            var nodeDepth = -1;
+
+            foreach (var token in TokenizeCfg(cfgLines))
+            {
+                if (token == "{")
+                {
+                    depth++;
+                    continue;
+                }
+                if (token == "}")
+                {
+                    depth--;
+                    if (currentNode != null && depth <= nodeDepth)
+                    {
+                        currentNode = null;
+                        nodeDepth = -1;
+                    }
+                    continue;
+                }
+
+                var header = token.TrimStart('+', '$', '%', '@');
+                if (currentNode == null && (header.StartsWith("PART", StringComparison.OrdinalIgnoreCase) && (header.Length == 4 || !char.IsLetterOrDigit(header[4])) ||
+                                            header.StartsWith("RESOURCE_DEFINITION", StringComparison.OrdinalIgnoreCase)))
+                {
+                    currentNode = header.StartsWith("PART", StringComparison.OrdinalIgnoreCase) ? "PART" : "RESOURCE_DEFINITION";
+                    nodeDepth = depth;
+                    continue;
+                }
+
+                //Only direct children of the node count: a MODULE { name = ... } inside a
+                //PART must not be mistaken for the part's name
+                if (currentNode != null && depth == nodeDepth + 1)
+                {
+                    var nameLine = token.TrimStart('@', '%');
+                    var eq = nameLine.IndexOf('=');
+                    if (eq > 0 && nameLine.Substring(0, eq).Trim().Equals("name", StringComparison.OrdinalIgnoreCase))
+                    {
+                        var value = nameLine.Substring(eq + 1).Trim();
+                        if (value.Length > 0)
+                        {
+                            if (currentNode == "PART") parts.Add(value.Replace('_', '.'));
+                            else resources.Add(value);
+                        }
+                    }
+                }
+            }
+        }
+
+        /// <summary>
+        /// Splits cfg lines into trimmed tokens where every brace is its own token and
+        /// comments/empty segments are dropped
+        /// </summary>
+        private static IEnumerable<string> TokenizeCfg(IEnumerable<string> cfgLines)
+        {
+            foreach (var rawLine in cfgLines)
+            {
+                var line = rawLine;
+                var comment = line.IndexOf("//", StringComparison.Ordinal);
+                if (comment >= 0) line = line.Substring(0, comment);
+
+                var start = 0;
+                for (var i = 0; i < line.Length; i++)
+                {
+                    if (line[i] == '{' || line[i] == '}')
+                    {
+                        var segment = line.Substring(start, i - start).Trim();
+                        if (segment.Length > 0) yield return segment;
+                        yield return line[i] == '{' ? "{" : "}";
+                        start = i + 1;
+                    }
+                }
+
+                var tail = line.Substring(start).Trim();
+                if (tail.Length > 0) yield return tail;
             }
         }
 
