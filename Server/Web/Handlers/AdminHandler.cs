@@ -4,6 +4,7 @@ using Server.System;
 using System;
 using System.IO;
 using System.Linq;
+using System.Net;
 using System.Reflection;
 using System.Text;
 using System.Threading.Tasks;
@@ -27,6 +28,16 @@ namespace Server.Web.Handlers
 
         public Task Handle(IHttpContext context, Func<Task> nextHandler)
         {
+            //The admin surface can push mods (i.e. code) to connected clients, so by default it only
+            //answers requests from this same machine. Remote clients still reach /modpack for downloads;
+            //this only gates /admin. Opt out with WebsiteSettings.AllowRemoteAdmin
+            if (!WebsiteSettings.SettingsStore.AllowRemoteAdmin && !IsLocalRequest(context))
+            {
+                //404 rather than 403 so a port scan from outside doesn't even reveal the admin exists
+                context.Response = StreamHttpResponse.Create(new MemoryStream(Encoding.UTF8.GetBytes("Not found")), HttpResponseCode.NotFound, "text/plain");
+                return Task.CompletedTask;
+            }
+
             var parameters = context.Request.RequestParameters;
 
             //parameters[0] == "admin". A plain GET /admin serves the page
@@ -66,16 +77,35 @@ namespace Server.Web.Handlers
             return Task.CompletedTask;
         }
 
+        /// <summary>
+        /// True when the request originates from this same machine. Handles IPv4 loopback (127.0.0.0/8),
+        /// IPv6 loopback (::1) and IPv4-mapped-IPv6 loopback (::ffff:127.0.0.1)
+        /// </summary>
+        private static bool IsLocalRequest(IHttpContext context)
+        {
+            if (!(context.RemoteEndPoint is IPEndPoint endpoint))
+                return false;
+
+            var address = endpoint.Address;
+            if (IPAddress.IsLoopback(address))
+                return true;
+
+            return address.IsIPv4MappedToIPv6 && IPAddress.IsLoopback(address.MapToIPv4());
+        }
+
         private static bool IsAuthorized(IHttpRequest request)
         {
-            var adminPassword = GeneralSettings.SettingsStore.AdminPassword;
-            if (string.IsNullOrEmpty(adminPassword))
+            //Admin access uses the same credential as connecting to the server: the join password.
+            //A public server (no join password) needs none. Combined with the localhost-only default
+            //in Handle(), that means: on this machine, whatever password lets you join also lets you admin
+            var serverPassword = GeneralSettings.SettingsStore.Password;
+            if (string.IsNullOrEmpty(serverPassword))
                 return true;
 
-            if (request.Headers.TryGetByName("X-LMP-Admin", out var headerValue) && headerValue == adminPassword)
+            if (request.Headers.TryGetByName("X-LMP-Admin", out var headerValue) && headerValue == serverPassword)
                 return true;
 
-            return request.QueryString != null && request.QueryString.TryGetByName("adminPassword", out var queryValue) && queryValue == adminPassword;
+            return request.QueryString != null && request.QueryString.TryGetByName("adminPassword", out var queryValue) && queryValue == serverPassword;
         }
 
         private static void HandleList(IHttpContext context)
@@ -90,7 +120,7 @@ namespace Server.Web.Handlers
             RespondJson(context, HttpResponseCode.Ok, new
             {
                 serverName = GeneralSettings.SettingsStore.ServerName,
-                passwordRequired = !string.IsNullOrEmpty(GeneralSettings.SettingsStore.AdminPassword),
+                passwordRequired = !string.IsNullOrEmpty(GeneralSettings.SettingsStore.Password),
                 modpackPort = WebsiteSettings.SettingsStore.EnableWebsite ? WebsiteSettings.SettingsStore.Port : 0,
                 files,
                 mandatoryPlugins = mandatory
